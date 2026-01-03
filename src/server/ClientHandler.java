@@ -27,9 +27,16 @@ public class ClientHandler implements Runnable {
             // 1. Envoyer le message de bienvenue (Protocole)
             sendMessage(Protocol.MSG_WELCOME + " " + playerId);
 
-            // 2. Envoyer l'état initial
-            GameServer.broadcast(Protocol.MSG_BOARD + " " + game.getBoardString());
-            GameServer.broadcast(Protocol.MSG_TURN + " " + game.getCurrentPlayer());
+            // --- MODIFICATION : On n'envoie l'état initial que si la partie est prête ---
+            // Si nous sommes 3, on lance la partie pour tout le monde
+            if (GameServer.getPlayersCount() == 3) {
+                GameServer.broadcast(Protocol.MSG_START); // Signal de début
+                GameServer.broadcast(Protocol.MSG_BOARD + " " + game.getBoardString());
+                GameServer.broadcast(Protocol.MSG_TURN + " " + game.getCurrentPlayer());
+            } else {
+                // Optionnel : Informer le joueur qu'on attend d'autres personnes
+                sendMessage(Protocol.MSG_ERROR + " En attente d'autres joueurs...");
+            }
 
             // 3. Boucle d'écoute des messages du client
             String request;
@@ -37,16 +44,21 @@ public class ClientHandler implements Runnable {
                 System.out.println("[Joueur " + playerId + "] a envoyé : " + request);
 
                 if (request.startsWith(Protocol.MSG_PLAY)) {
+                    // On ne permet de jouer que si les 3 joueurs sont là
+                    if (GameServer.getPlayersCount() < 3) {
+                        sendMessage(Protocol.MSG_ERROR + " La partie n'a pas encore commencé !");
+                        continue;
+                    }
+
                     try {
                         // Le message est "MOVE 12" -> On extrait 12
                         String[] parts = request.split(" ");
                         int cellIndex = Integer.parseInt(parts[1]);
 
-                        // Tentative de jouer (Thread-Safe grâce au synchronized dans GameState)
+                        // Tentative de jouer
                         boolean moved = game.makeMove(cellIndex, playerId);
 
                         if (moved) {
-                            // Si le coup est valide, on informe TOUT LE MONDE
                             GameServer.broadcast(Protocol.MSG_BOARD + " " + game.getBoardString());
 
                             if (game.isGameOver()) {
@@ -55,7 +67,6 @@ public class ClientHandler implements Runnable {
                                 GameServer.broadcast(Protocol.MSG_TURN + " " + game.getCurrentPlayer());
                             }
                         } else {
-                            // Si le coup est invalide
                             sendMessage(Protocol.MSG_ERROR + " Coup invalide ou pas votre tour !");
                         }
                     } catch (NumberFormatException e) {
@@ -66,9 +77,19 @@ public class ClientHandler implements Runnable {
         } catch (IOException e) {
             System.err.println("Joueur " + playerId + " déconnecté abruptement.");
         } finally {
-            try { socket.close(); } catch (IOException e) {}
+            // --- MODIFICATION : Gérer le départ du joueur ---
+            // On informe les autres et on nettoie la liste des clients
+            GameServer.handleDisconnect(this);
+
+            try {
+                socket.close();
+            } catch (IOException e) {
+                e.printStackTrace();
+            }
         }
     }
+
+    public int getPlayerId() {return this.playerId;}
 
     // Méthode helper pour envoyer un message à ce client spécifique
     public void sendMessage(String msg) {
